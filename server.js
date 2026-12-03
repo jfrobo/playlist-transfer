@@ -5,6 +5,7 @@ import express from "express";
 import { fetchYoutubePlaylist } from "./utils/youtube.js";
 import { jobs, createJob, runPreviewJob } from "./utils/previewJob.js";
 import { randomUUID } from "node:crypto";
+import { exchangeCodeForToken } from "./utils/spotifyAuth.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -55,20 +56,47 @@ app.get("/api/jobs/:id", (req, res) => {
 })
 
 
-// ...
+// Merkt sich die state-Werte der gestarteten Logins. Beim Rückweg von Spotify
+// wird geprüft, ob der state hier vorkommt (Schutz vor untergeschobenen Aufrufen)
 const pendingStates = new Set();
 app.get("/auth/spotify/login", (req, res) => {
-    const state = randomUUID();
+    const state = randomUUID(); // pro Login ein neuer Zufallswert
     pendingStates.add(state);
 
     const url = new URL("https://accounts.spotify.com/authorize");
-    url.searchParams.set("response_type", "code");
+    url.searchParams.set("response_type", "code");  // wir bekommen erst ein Code, den wir danach gegen ein Token tauschen
     url.searchParams.set("client_id", process.env.SPOTIFY_CLIENT_ID);
     url.searchParams.set("redirect_uri", process.env.SPOTIFY_REDIRECT_URI);
     url.searchParams.set("scope", "playlist-modify-private playlist-modify-public"); // Liste der Rechte, die ich anfrage
     url.searchParams.set("state", state);
 
     res.redirect(url.toString()); // schickt den browser an die Spotify Seite
+})
+
+
+app.get("/auth/spotify/callback", async (req, res) => {
+    const { code, state, error } = req.query; // liest ?code=...&state=...&error=... von der URL
+
+    // User lehnte zugriff ab:
+    if (error) {
+        return res.status(400).send(`Login abgebrochen: ${error}`); 
+    }
+    
+    // unbekannter state Wert von Spotify zurückgegeben
+    if (!pendingStates.has(state)) {
+        return res.status(400).send('Unbekannten state-Wert von Spotify zurückbekommen');
+    }
+    
+    try {
+        const tokens = await exchangeCodeForToken(code);
+        console.log("Login ok, Token-Länge: ", tokens.access_token.length);
+        res.send("Loging erfolgreich. Du kannst dieses Fenster schließen.")
+    } catch (err) {
+        res.status(502).send(`Token-Austausch fehlgeschlagen: ${err.message}`);
+    }
+
+
+    pendingStates.delete(state); // jeder state-Wert wird nur einmal benutzt
 })
 
 
