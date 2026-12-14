@@ -2,16 +2,18 @@
 
 import "dotenv/config"; // liest .env ein und stellt die Werte unter process.env bereit.
 import express from "express";
+import cookieParser from "cookie-parser";
 import { fetchYoutubePlaylist } from "./utils/youtube.js";
 import { jobs, createJob, runPreviewJob } from "./utils/previewJob.js";
 import { randomUUID } from "node:crypto";
 import { exchangeCodeForToken } from "./utils/spotifyAuth.js";
+import { createSession, getSession } from "./utils/sessions.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 // process.env.Port brauche ich später für Render, gibt den Port selber vor. Lokal nehme ich 3000.
 
-
+app.use(cookieParser());    // füllt req.cookies
 // Gebe alles in /public dem browser
 app.use(express.static("public"));
 
@@ -89,14 +91,30 @@ app.get("/auth/spotify/callback", async (req, res) => {
     
     try {
         const tokens = await exchangeCodeForToken(code);
-        console.log("Login ok, Token-Länge: ", tokens.access_token.length);
-        res.send("Loging erfolgreich. Du kannst dieses Fenster schließen.")
+        //console.log("Login ok, Token-Länge: ", tokens.access_token.length);
+        //res.send("Loging erfolgreich. Du kannst dieses Fenster schließen.")
+        const sessionId = createSession(tokens);
+        res.cookie("sid", sessionId, {
+            httpOnly: true,                     // Spripte auf der Seite können das Cookie nicht lesen
+            sameSite: "lax",                    // Cookie wird bei Anfragen von fremden Seiten nicht mitgeschickt
+            secure: process.env.NODE_ENV === "production",  // nur über HTTPS (auf Render), lokal aus
+            maxAge: 60 * 60 * 1000,             // Lebensdauer in Millisekunden (hier 1h)
+        } );
     } catch (err) {
         res.status(502).send(`Token-Austausch fehlgeschlagen: ${err.message}`);
     }
 
 
     pendingStates.delete(state); // jeder state-Wert wird nur einmal benutzt
+})
+
+app.get("/api/session", (req, res) => {
+    const session = getSession(req.cookies.sid);
+    if(session) {
+        return { loggedIn: true};
+    } else {
+        return { loggedIn: false};
+    }
 })
 
 
